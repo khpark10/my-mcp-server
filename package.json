@@ -11,6 +11,7 @@
     "author": "",
     "license": "ISC",
     "description": "",
+    "packageManager": "pnpm@12.23.0",
     "engines": {
         "node": ">=22"
     },
