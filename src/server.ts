@@ -1,49 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
-function loadEnvFile(filePath: string) {
-    if (!existsSync(filePath)) {
-        return
-    }
-
-    const text = readFileSync(filePath, 'utf8')
-    for (const rawLine of text.split(/\r?\n/)) {
-        const line = rawLine.trim()
-        if (!line || line.startsWith('#')) {
-            continue
-        }
-
-        const separator = line.indexOf('=')
-        if (separator <= 0) {
-            continue
-        }
-
-        const key = line.slice(0, separator).trim()
-        let value = line.slice(separator + 1).trim()
-        if (
-            (value.startsWith('"') && value.endsWith('"')) ||
-            (value.startsWith("'") && value.endsWith("'"))
-        ) {
-            value = value.slice(1, -1)
-        }
-
-        if (!process.env[key]) {
-            process.env[key] = value
-        }
-    }
-}
-
-loadEnvFile(join(dirname(fileURLToPath(import.meta.url)), '..', '.env'))
-
-// Create server instance
-const server = new McpServer({
-    name: 'YOUR_SERVER_NAME',
-    version: '1.0.0'
-})
+export function configureServer(server: McpServer) {
 
 server.registerTool(
     'greet',
@@ -204,6 +162,27 @@ type CurrentWeather = {
 
 type ForecastResponse = {
     current?: CurrentWeather
+}
+
+type ToolHttpContext = {
+    http?: {
+        req?: Request
+    }
+}
+
+function credentialFromRequest(ctx: ToolHttpContext | undefined, name: string) {
+    const value = ctx?.http?.req?.headers.get(name)?.trim()
+    if (!value || value.includes('${')) {
+        return undefined
+    }
+    return value
+}
+
+function cloudflareCredential(
+    ctx: ToolHttpContext | undefined,
+    name: 'CLOUDFLARE_ACCOUNT_ID' | 'CLOUDFLARE_API_TOKEN'
+) {
+    return credentialFromRequest(ctx, name) ?? process.env[name]
 }
 
 function toolError(message: string) {
@@ -453,12 +432,12 @@ server.registerTool(
                 .describe('생성된 이미지 MIME 타입')
         })
     },
-    async ({ prompt, steps, seed }) => {
-        const accountId = process.env.CLOUDFLARE_ACCOUNT_ID
-        const apiToken = process.env.CLOUDFLARE_API_TOKEN
+    async ({ prompt, steps, seed }, ctx) => {
+        const accountId = cloudflareCredential(ctx, 'CLOUDFLARE_ACCOUNT_ID')
+        const apiToken = cloudflareCredential(ctx, 'CLOUDFLARE_API_TOKEN')
         if (!accountId || !apiToken) {
             return toolError(
-                'CLOUDFLARE_ACCOUNT_ID와 CLOUDFLARE_API_TOKEN을 .env에 설정해 주세요'
+                'CLOUDFLARE_ACCOUNT_ID와 CLOUDFLARE_API_TOKEN을 요청 헤더 또는 환경 변수로 설정해 주세요'
             )
         }
 
@@ -621,9 +600,9 @@ server.registerPrompt(
     {
         title: '코드 리뷰',
         description: '입력한 코드를 리뷰하는 프롬프트를 반환합니다.',
-        argsSchema: {
+        argsSchema: z.object({
             code: z.string().min(1).describe('리뷰할 코드')
-        }
+        })
     },
     async ({ code }) => ({
         description: '입력된 코드에 대한 코드 리뷰 프롬프트',
@@ -647,9 +626,4 @@ server.registerPrompt(
     })
 )
 
-server
-    .connect(new StdioServerTransport())
-    .catch(console.error)
-    .then(() => {
-        console.error('MCP server started')
-    })
+}

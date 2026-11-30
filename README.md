@@ -1,6 +1,6 @@
 # my-mcp-server
 
-TypeScript로 만든 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) 서버입니다. stdio로 동작하며, Cursor 같은 MCP 클라이언트에서 도구(tool), 리소스(resource), 프롬프트(prompt)를 호출할 수 있습니다.
+TypeScript로 만든 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) 서버입니다. Next.js App Router에서 Streamable HTTP로 동작하며, Cursor 같은 MCP 클라이언트에서 도구(tool), 리소스(resource), 프롬프트(prompt)를 호출할 수 있습니다. Vercel에 배포할 수 있습니다.
 
 ## 제공하는 기능
 
@@ -32,43 +32,48 @@ TypeScript로 만든 [Model Context Protocol (MCP)](https://modelcontextprotocol
 
 ```
 my-mcp-server/
-├── src/index.ts                 # MCP 서버 (도구, 리소스, 프롬프트)
+├── app/
+│   ├── api/mcp/route.ts         # Streamable HTTP 엔드포인트 (/api/mcp)
+│   ├── layout.tsx
+│   └── page.tsx                 # 엔드포인트 안내
+├── src/server.ts                # MCP 서버 (도구, 리소스, 프롬프트)
 ├── scripts/
 │   ├── save-starry-night.mjs    # Workers AI로 이미지를 파일로 저장
 │   └── save-pelican-video.mjs   # 생성 이미지를 짧은 영상으로 저장
 ├── generated/                   # 생성 결과 예시 (이미지, HTML)
 ├── pelican-bicycle.svg          # 펠리컨 자전거 SVG
 ├── pelican-bicycle.mp4          # 생성 영상 예시
-├── .cursor/mcp.json             # Cursor MCP 연결 예시
 ├── .env.example                 # 필요한 환경 변수 이름
+├── next.config.ts
 ├── package.json
 └── tsconfig.json
 ```
 
-`build/`와 `node_modules/`는 생성물이라 저장소에 포함하지 않습니다. `.env`도 커밋하지 않습니다.
+`node_modules/`, `.next/`, `.vercel/`는 생성물이라 저장소에 포함하지 않습니다. `.env`와 로컬 Cursor 설정 `.cursor/mcp.json`도 커밋하지 않습니다.
 
 ## 시작하기
 
-Node.js 20 이상이 필요합니다. 이 프로젝트는 ESM(`"type": "module"`)입니다.
+Node.js 22 이상이 필요합니다. 이 프로젝트는 ESM(`"type": "module"`)입니다.
 
 ```bash
 npm install
+npm run dev
+```
+
+개발 서버는 `http://localhost:3000`입니다. MCP 클라이언트는 `http://localhost:3000/api/mcp`로 연결합니다. 루트 페이지에도 이 주소가 안내됩니다.
+
+프로덕션 빌드와 실행은 다음입니다.
+
+```bash
 npm run build
-node build/index.js
+npm start
 ```
 
-`npm run build`는 TypeScript를 `build/`로 컴파일한 뒤, Unix에서 실행 권한을 주기 위해 `chmod`를 호출합니다. Windows에서 `chmod`를 찾을 수 없으면 컴파일만 실행하면 됩니다.
-
-```powershell
-npx tsc
-node build/index.js
-```
-
-서버는 stdin/stdout으로 MCP 메시지를 주고받습니다. 터미널에 직접 입력하는 용도가 아니며, 준비되면 stderr에 `MCP server started`를 출력합니다.
+서버는 요청마다 새 MCP 인스턴스를 만듭니다. 세션을 유지하지 않으며, `GET /api/mcp`는 `405`를 반환합니다. 도구 호출은 `POST /api/mcp`로 보냅니다.
 
 ## 환경 변수
 
-`generate_image`와 `scripts/`의 생성 스크립트는 Cloudflare Workers AI 자격 증명이 필요합니다. 프로젝트 루트의 `.env`를 읽고, 이미 설정된 환경 변수는 덮어쓰지 않습니다.
+`generate_image`는 요청 헤더 `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`을 먼저 읽고, 없으면 같은 이름의 환경 변수를 사용합니다. 로컬 Next.js 서버는 프로젝트 루트의 `.env`를 환경 변수로 읽습니다. Vercel에 배포할 때는 같은 이름을 프로젝트 환경 변수로 넣습니다. `scripts/`의 생성 스크립트는 `.env`만 읽습니다.
 
 ```bash
 cp .env.example .env
@@ -83,19 +88,25 @@ API 토큰에는 해당 계정의 Workers AI 실행 권한이 있어야 합니�
 
 ## Cursor에 연결
 
-프로젝트를 빌드한 뒤 `.cursor/mcp.json`의 `args`를 이 저장소를 클론한 경로의 `build/index.js` 절대 경로로 바꿉니다.
+`npm run dev`로 서버를 띄운 뒤, 로컬 `.cursor/mcp.json`에 Streamable HTTP 주소를 적습니다. 이 파일은 기기 경로가 들어갈 수 있어 git에 포함하지 않습니다.
 
 ```json
 {
     "mcpServers": {
         "typescript-mcp-server": {
-            "command": "node",
-            "args": ["C:/path/to/my-mcp-server/build/index.js"],
-            "cwd": "C:/path/to/my-mcp-server"
+            "url": "http://localhost:3000/api/mcp",
+            "headers": {
+                "CLOUDFLARE_ACCOUNT_ID": "${env:CLOUDFLARE_ACCOUNT_ID}",
+                "CLOUDFLARE_API_TOKEN": "${env:CLOUDFLARE_API_TOKEN}"
+            }
         }
     }
 }
 ```
+
+헤더 값은 비밀 문자열이 아니라 `${env:변수이름}`입니다. Cursor가 자기 프로세스 환경 변수에서 그 이름을 찾아 요청에 넣습니다. 원격 HTTP 서버에는 `envFile`이 없으므로, 프로젝트 `.env`만 있다고 Cursor가 헤더를 채우지는 않습니다. 같은 이름을 사용자 환경 변수로 두고 Cursor를 다시 실행해야 합니다. 헤더가 비어 있으면 서버는 `.env` 또는 Vercel 환경 변수로 동작합니다. 다른 자격 증명이 필요하면 헤더 항목만 같은 형식으로 추가합니다.
+
+배포 후에는 URL을 `https://<deployment>/api/mcp`로 바꿉니다.
 
 Cursor를 다시 로드한 뒤 예를 들어 이렇게 물어볼 수 있습니다.
 
@@ -106,7 +117,7 @@ Cursor를 다시 로드한 뒤 예를 들어 이렇게 물어볼 수 있습니�
 - "자전거 타는 펠리컨 그림을 만들어 줘" → `generate_image`
 - `weather://mock` 리소스와 `code_review` 프롬프트도 클라이언트에서 선택할 수 있습니다.
 
-`src/index.ts`의 서버 이름은 현재 `YOUR_SERVER_NAME`입니다. 클라이언트에 보이는 이름을 바꾸려면 이 값을 수정하고 다시 빌드하세요.
+클라이언트에 보이는 서버 이름은 `app/api/mcp/route.ts`의 `serverInfo.name`입니다. 현재 값은 `typescript-mcp-server`입니다.
 
 ## 생성 스크립트
 
@@ -132,7 +143,7 @@ node scripts/save-pelican-video.mjs
 
 ## 도구를 추가할 때
 
-새 도구는 `src/index.ts`에서 `server.registerTool()`로 등록합니다. 입력은 Zod 스키마로 검증합니다.
+새 도구는 `src/server.ts`의 `configureServer()`에서 `server.registerTool()`로 등록합니다. 입력은 Zod 스키마로 검증합니다.
 
 ```typescript
 server.registerTool(
@@ -149,11 +160,25 @@ server.registerTool(
 )
 ```
 
-리소스는 `server.registerResource()`, 프롬프트는 `server.registerPrompt()`로 같은 파일에 추가합니다. 수정 후에는 `npm run build`(또는 Windows에서는 `npx tsc`)를 다시 실행해야 클라이언트에 반영됩니다.
+리소스는 `server.registerResource()`, 프롬프트는 `server.registerPrompt()`로 같은 파일에 추가합니다. 개발 서버가 켜져 있으면 저장 후 다음 요청부터 반영됩니다.
+
+## Vercel에 배포
+
+프로젝트를 Vercel에 연결한 뒤 배포합니다.
+
+```bash
+npx vercel
+```
+
+Vercel 프로젝트 환경 변수에 `CLOUDFLARE_ACCOUNT_ID`와 `CLOUDFLARE_API_TOKEN`을 넣습니다. 이 값이 없어도 `generate_image`를 제외한 기능은 동작합니다. 배포가 끝나면 MCP 클라이언트에는 `https://<deployment>/api/mcp`를 등록합니다.
+
+엔드포인트는 인증 없이 공개됩니다. 주소를 아는 클라이언트는 `generate_image`를 호출할 수 있습니다.
 
 ## 의존성
 
-- `@modelcontextprotocol/sdk` — MCP 서버 SDK
+- `mcp-handler` — Vercel/Next.js용 Streamable HTTP 어댑터
+- `@modelcontextprotocol/server` — MCP 서버 SDK
+- `next`, `react`, `react-dom` — HTTP 서버
 - `zod` — 도구 입력 스키마
 - `typescript`, `@types/node` — 개발 의존성
 
